@@ -4,6 +4,8 @@
 
 **Live Demo:** [qyntra-app.vercel.app](https://qyntra-app.vercel.app)
 
+> 🏆 **Wikithon 2026 Finalist.**
+
 **Pitch Deck:** Deploy `presentation/` folder to Vercel for the Wikithon '26 presentation
 
 ---
@@ -85,13 +87,14 @@ One private wiki that ingests from everywhere and lets you talk to your own know
 
 ## Architecture
 
-```
-User → Next.js App (React 19 + TypeScript)
-       ├── Auth.js (magic-link / OAuth)
-       ├── API Routes (/api/ingest, /api/chat)
-       │   ├── Ingest Engine (Drive/Gmail/GitHub/Notion/Desktop)
-       │   └── Groq LLM (Llama 3.3 70B, grounded on corpus)
-       └── Supabase (profiles, files, connectors)
+```mermaid
+flowchart LR
+  user["User"] --> app["Next.js App<br/>React 19 + TypeScript"]
+  app --> auth["Auth.js<br/>magic-link / OAuth"]
+  app --> api["API Routes<br/>/api/ingest · /api/chat"]
+  api --> ingest["Ingest Engine<br/>Drive / Gmail / GitHub / Notion / Desktop"]
+  api --> llm["Groq LLM<br/>Llama 3.3 70B, grounded on corpus"]
+  app --> db[("Supabase<br/>profiles · files · connectors")]
 ```
 
 ### Data Flow
