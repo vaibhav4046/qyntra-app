@@ -224,7 +224,7 @@ function EmailSignupForm({ mode }: { mode: "signin" | "signup" }) {
         disabled={!valid || busy}
         className="w-full px-4 py-2.5 rounded bg-[var(--ember)] text-white pixel text-[13px] hover:bg-[var(--ember-2)] transition disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2"
       >
-        {busy ? "Working…" : isSignup ? "Create account & enter workspace" : "Email me a sign-in link"}
+        {busy ? "Working…" : "Email me a sign-in link"}
         <ArrowRight size={13} />
       </button>
       {result && (

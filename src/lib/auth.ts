@@ -5,6 +5,7 @@ import Notion from "next-auth/providers/notion";
 import Credentials from "next-auth/providers/credentials";
 import { supabaseAdmin, hasSupabase } from "@/lib/supabase";
 import { verifyMagicToken } from "@/lib/magic-link";
+import { emailUserId } from "@/lib/email-id";
 
 declare module "next-auth" {
   interface Session {
@@ -82,16 +83,24 @@ providers.push(
       if (!token || typeof token !== "string") return null;
       const payload = verifyMagicToken(token);
       if (!payload) return null;
-      const id = `email:${Buffer.from(payload.email).toString("hex").slice(0, 32)}`;
-      // Best-effort: ensure profile row exists
+      let id = emailUserId(payload.email);
       if (hasSupabase()) {
         try {
           const sb = supabaseAdmin();
-          await sb.from("profiles").upsert(
-            { id, email: payload.email, name: payload.name || null, provider: "email" },
-            { onConflict: "id" }
-          );
-        } catch {}
+          const { data: existing, error } = await sb
+            .from("profiles")
+            .select("id,email")
+            .eq("email", payload.email)
+            .maybeSingle();
+          // Without the lookup the right account is unknown, so do not sign in.
+          if (error) return null;
+          id = emailUserId(payload.email, existing);
+          if (!existing) {
+            await sb.from("profiles").insert({ id, email: payload.email, name: payload.name || null, provider: "email" });
+          }
+        } catch {
+          return null;
+        }
       }
       return {
         id,

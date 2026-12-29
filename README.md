@@ -156,18 +156,11 @@ PRIMARY KEY (user_id, provider)
 
 Tracks which sources are connected, when they last synced, and stores OAuth tokens for background ingestion.
 
-### `passwords` (magic-link auth)
+### Email sign-in
 
-```sql
-email         text PRIMARY KEY
-password_hash text                -- bcrypt hashed
-magic_token   text                -- one-time sign-in token
-magic_expires timestamptz
-created_at    timestamptz
-updated_at    timestamptz
-```
+There are no passwords. `/api/signup` emails a signed link that is valid for one hour. Holding the link proves that you own the inbox. The link is never returned to the browser in production.
 
-Passwordless email authentication with bcrypt-hashed passwords and time-bounded magic tokens.
+Production needs `AUTH_SECRET`, `NEXTAUTH_URL`, `RESEND_API_KEY` and a `RESEND_FROM` address on a domain that Resend has verified. Without email delivery, email sign-in is off. Run the checks with `npm test`.
 
 ---
 
@@ -177,7 +170,7 @@ Passwordless email authentication with bcrypt-hashed passwords and time-bounded 
 |-------|--------|-------------|
 | `/api/auth/[...nextauth]` | GET/POST | Auth.js handlers |
 | `/api/auth/providers` | GET | List configured OAuth providers |
-| `/api/signup` | POST | Email sign-up / magic-link generation |
+| `/api/signup` | POST | Email a sign-in link |
 | `/api/ingest/[provider]` | POST | Ingest from specific source (drive, gmail, github, notion) |
 | `/api/ingest/auto` | POST | Auto-ingest all connected sources |
 | `/api/chat` | POST | Stream LLM response grounded on user corpus |

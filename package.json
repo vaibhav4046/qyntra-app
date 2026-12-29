@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start"
+    "start": "next start",
+    "test": "node --experimental-strip-types --import ./test/setup.mjs --test test/auth-safety.test.mjs"
   },
   "dependencies": {
     "@googleapis/drive": "^20.1.0",

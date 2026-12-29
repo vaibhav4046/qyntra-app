@@ -1,13 +1,9 @@
-import { supabaseAdmin, hasSupabase } from "@/lib/supabase";
 import { signMagicToken } from "@/lib/magic-link";
-import { hashPassword, isStrongEnough } from "@/lib/password";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-async function sendMagicEmail(email: string, link: string): Promise<boolean> {
-  const apiKey = process.env.RESEND_API_KEY;
+async function sendMagicEmail(apiKey: string, email: string, link: string): Promise<boolean> {
   const from = process.env.RESEND_FROM || "Qyntra <onboarding@resend.dev>";
-  if (!apiKey) return false;
   try {
     const html = `
       <div style="font-family:system-ui,sans-serif;max-width:480px;margin:0 auto;padding:32px 24px;background:#0d0e11;color:#f4f4f5;border-radius:12px;">
@@ -28,18 +24,19 @@ async function sendMagicEmail(email: string, link: string): Promise<boolean> {
   }
 }
 
-interface ProfileUpdate {
-  id?: string;
-  email?: string;
-  name?: string | null;
-  provider?: string;
-  password_hash?: string;
-  password_salt?: string;
+/** The address put in emails comes from configuration, never from request headers the caller controls. */
+function appUrl(req: Request): string {
+  const configured = process.env.NEXTAUTH_URL || process.env.AUTH_URL;
+  if (configured) return configured.replace(/\/$/, "");
+  return process.env.NODE_ENV === "production" ? "https://qyntra-app.vercel.app" : new URL(req.url).origin;
 }
 
+/**
+ * Sends a sign-in link to the address. The link goes to the inbox only: holding it is the proof of
+ * ownership. The account itself is created when the link is used (src/lib/auth.ts).
+ */
 export async function POST(req: Request) {
-  if (!hasSupabase()) return Response.json({ error: "Backend not configured" }, { status: 503 });
-  let body: { email?: string; name?: string; password?: string };
+  let body: { email?: string; name?: string };
   try {
     body = await req.json();
   } catch {
@@ -47,81 +44,24 @@ export async function POST(req: Request) {
   }
   const email = (body.email || "").trim().toLowerCase();
   const name = (body.name || "").trim().slice(0, 80) || undefined;
-  const password = body.password;
   if (!EMAIL_RE.test(email)) return Response.json({ error: "Invalid email." }, { status: 400 });
-  if (password !== undefined && !isStrongEnough(password)) {
-    return Response.json({ error: "Password must be at least 8 characters." }, { status: 400 });
+
+  const apiKey = process.env.RESEND_API_KEY;
+  const local = process.env.NODE_ENV !== "production";
+  if (!apiKey && !local) {
+    return Response.json({ error: "Email sign-in is not available. Use another sign-in option." }, { status: 503 });
   }
 
-  const id = `email:${Buffer.from(email).toString("hex").slice(0, 32)}`;
-  const origin = req.headers.get("origin") || new URL(req.url).origin;
-  const token = signMagicToken({ email, name });
-  const magicLink = `${origin}/signin/magic?token=${encodeURIComponent(token)}`;
-
   try {
-    const sb = supabaseAdmin();
-    const { data: existing } = await sb
-      .from("profiles")
-      .select("id, provider")
-      .eq("email", email)
-      .maybeSingle();
-
-    const passwordFields: ProfileUpdate = {};
-    if (password) {
-      const { hash, salt } = hashPassword(password);
-      passwordFields.password_hash = hash;
-      passwordFields.password_salt = salt;
+    const token = signMagicToken({ email, name });
+    const magicLink = `${appUrl(req)}/signin/magic?token=${encodeURIComponent(token)}`;
+    // Local development without email delivery: show the link on the page.
+    if (!apiKey) return Response.json({ ok: true, magicLink, message: "Local development: open the link." });
+    if (!(await sendMagicEmail(apiKey, email, magicLink))) {
+      return Response.json({ error: "Could not send the email. Try again later." }, { status: 502 });
     }
-
-    if (existing) {
-      // Existing email — if password supplied, attach it to the existing row
-      if (Object.keys(passwordFields).length) {
-        const { error: updErr } = await sb
-          .from("profiles")
-          .update(passwordFields)
-          .eq("email", email);
-        if (updErr && !/column .* does not exist|could not find the .* column|schema cache/i.test(updErr.message)) {
-          return Response.json({ error: updErr.message }, { status: 500 });
-        }
-      }
-      const emailed = await sendMagicEmail(email, magicLink);
-      return Response.json({
-        ok: true,
-        workspaceId: existing.id,
-        existing: true,
-        emailed,
-        magicLink,
-        message: emailed
-          ? `Sign-in link sent to ${email}. Check inbox.`
-          : `Welcome back. Open the magic link to sign in.`,
-      });
-    }
-
-    const { error } = await sb.from("profiles").insert({
-      id,
-      email,
-      name: name ?? null,
-      provider: "email",
-      ...passwordFields,
-    });
-    // Tolerate missing password columns gracefully (schema not patched yet)
-    if (error && /column .* does not exist|could not find the .* column|schema cache/i.test(error.message)) {
-      await sb.from("profiles").insert({ id, email, name: name ?? null, provider: "email" });
-    } else if (error && !/duplicate key|unique constraint/i.test(error.message)) {
-      return Response.json({ error: error.message }, { status: 500 });
-    }
-
-    const emailed = await sendMagicEmail(email, magicLink);
-    return Response.json({
-      ok: true,
-      workspaceId: id,
-      emailed,
-      magicLink,
-      message: emailed
-        ? `Workspace claimed. Sign-in link sent to ${email}.`
-        : `Workspace claimed. Open the magic link to enter.`,
-    });
-  } catch (err) {
-    return Response.json({ error: (err as Error).message }, { status: 500 });
+    return Response.json({ ok: true, message: "Check your inbox for a sign-in link." });
+  } catch {
+    return Response.json({ error: "Email sign-in is not available." }, { status: 503 });
   }
 }
