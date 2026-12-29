@@ -61,6 +61,12 @@ function isSupported(name: string): boolean {
   return SUPPORTED_EXTS.some((ext) => n.endsWith(ext));
 }
 
+// The server accepts requests up to 4.5 MB.
+const MAX_BYTES = 4 * 1024 * 1024;
+// The native picker gives files without a path, so remember it here.
+const paths = new WeakMap<File, string>();
+const pathOf = (file: File) => paths.get(file) || file.webkitRelativePath || file.name;
+
 interface ScanResult {
   files: File[];
   skipped: string[];
@@ -83,8 +89,6 @@ export function AutoIngest({ onComplete, variant = "page" }: AutoIngestProps) {
   const abortRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const canUseNativePicker = typeof window !== "undefined" && !!window.showDirectoryPicker;
-
   const reset = useCallback(() => {
     setStep("idle");
     setFilesFound(0);
@@ -105,6 +109,7 @@ export function AutoIngest({ onComplete, variant = "page" }: AutoIngestProps) {
     const skipped: string[] = [];
     let totalSeen = 0;
     const queue: FileSystemDirectoryHandle[] = [dirHandle];
+    const folders = new Map<FileSystemDirectoryHandle, string>([[dirHandle, dirHandle.name]]);
 
     while (queue.length > 0 && !abortRef.current) {
       const current = queue.shift()!;
@@ -128,6 +133,7 @@ export function AutoIngest({ onComplete, variant = "page" }: AutoIngestProps) {
           const entry: FileSystemHandle = Array.isArray(item) ? item[1] : item;
           
           if (entry.kind === "directory") {
+            folders.set(entry as FileSystemDirectoryHandle, `${folders.get(current)}/${entry.name}`);
             queue.push(entry as FileSystemDirectoryHandle);
           } else if (entry.kind === "file") {
             totalSeen++;
@@ -135,10 +141,13 @@ export function AutoIngest({ onComplete, variant = "page" }: AutoIngestProps) {
               try {
                 const file = await (entry as FileSystemFileHandle).getFile();
                 // Only include non-empty files
-                if (file.size > 0) {
-                  files.push(file);
-                } else {
+                if (file.size === 0) {
                   skipped.push(`${entry.name} (empty)`);
+                } else if (file.size > MAX_BYTES) {
+                  skipped.push(`${entry.name} (over 4 MB)`);
+                } else {
+                  paths.set(file, `${folders.get(current)}/${entry.name}`);
+                  files.push(file);
                 }
               } catch (e) {
                 skipped.push(`${entry.name} (unreadable)`);
@@ -169,6 +178,7 @@ export function AutoIngest({ onComplete, variant = "page" }: AutoIngestProps) {
           try {
             const form = new FormData();
             form.append("file", file);
+            form.append("path", pathOf(file));
             const res = await fetch("/api/files", {
               method: "POST",
               body: form,
@@ -192,9 +202,9 @@ export function AutoIngest({ onComplete, variant = "page" }: AutoIngestProps) {
   }
 
   async function startIngestion() {
+    // Without the native picker, open the folder dialog instead. It must run inside the click.
     if (!window.showDirectoryPicker) {
-      setError("Your browser doesn't support directory access. Try Chrome or Edge, or use the fallback file picker below.");
-      setStep("error");
+      fileInputRef.current?.click();
       return;
     }
 
@@ -247,11 +257,9 @@ export function AutoIngest({ onComplete, variant = "page" }: AutoIngestProps) {
     const skipped: string[] = [];
     
     for (const file of allFiles) {
-      if (isSupported(file.name)) {
-        files.push(file);
-      } else {
-        skipped.push(`${file.name} (unsupported type)`);
-      }
+      if (!isSupported(file.name)) skipped.push(`${file.name} (unsupported type)`);
+      else if (file.size > MAX_BYTES) skipped.push(`${file.name} (over 4 MB)`);
+      else files.push(file);
     }
 
     setFilesFound(files.length);
@@ -296,11 +304,6 @@ export function AutoIngest({ onComplete, variant = "page" }: AutoIngestProps) {
               >
                 <Shield size={13} /> Start ingestion
               </button>
-              {!canUseNativePicker && (
-                <span className="text-[11px] text-[var(--gold)] flex items-center gap-1">
-                  <AlertCircle size={12} /> Fallback mode available below
-                </span>
-              )}
             </div>
             
             {/* Fallback file picker for all browsers */}
@@ -379,10 +382,19 @@ export function AutoIngest({ onComplete, variant = "page" }: AutoIngestProps) {
         </div>
 
         <div className="flex items-center gap-3">
+          <input
+            ref={fileInputRef}
+            type="file"
+            // @ts-ignore - webkitdirectory is a non-standard but widely supported attribute
+            webkitdirectory=""
+            directory=""
+            multiple
+            onChange={(e) => handleFallbackFiles(e.target.files)}
+            className="hidden"
+          />
           <button
             onClick={startIngestion}
-            disabled={!canUseNativePicker}
-            className="pixel text-[12px] px-5 py-2.5 rounded bg-[var(--ember)] text-white hover:bg-[var(--ember-2)] flex items-center gap-2 disabled:opacity-50"
+            className="pixel text-[12px] px-5 py-2.5 rounded bg-[var(--ember)] text-white hover:bg-[var(--ember-2)] flex items-center gap-2"
           >
             <FolderOpen size={13} />
             Grant folder access
@@ -394,12 +406,6 @@ export function AutoIngest({ onComplete, variant = "page" }: AutoIngestProps) {
             Cancel
           </button>
         </div>
-        
-        {!canUseNativePicker && (
-          <div className="mt-3 text-[11px] text-[var(--gold)]">
-            Your browser doesn't support the native folder picker. Use the fallback picker on the main card instead.
-          </div>
-        )}
       </motion.div>
     );
   }

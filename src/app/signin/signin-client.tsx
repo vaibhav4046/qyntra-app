@@ -56,7 +56,7 @@ export function SignInClient({ oauth, emailEnabled }: { oauth: { id: string; nam
           <div className="space-y-4">
             <Feature icon={Shield} title="Workspace isolation" body="Each user gets a private workspace keyed to their identity. Sessions are JWT-signed and never shared." />
             <Feature icon={Lock} title="Consent-gated ingestion" body="Qyntra reads cloud sources only after OAuth approval, and local folders only after browser folder permission." />
-            <Feature icon={Zap} title="Real-time sync" body="Connect a source once. Qyntra polls for updates every 5m. New file → new page → new prediction." />
+            <Feature icon={Zap} title="Daily sync" body="Connect a source once. Qyntra reads it again every day, and whenever you press Sync." />
           </div>
         </div>
 

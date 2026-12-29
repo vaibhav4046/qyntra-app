@@ -5,7 +5,9 @@ import {
   getProviderDisplayName,
   getSessionAccessTokenForIngest,
 } from "@/lib/session-ingest";
-import { hasSupabase, ensureProfile } from "@/lib/supabase";
+import { hasSupabase, ensureProfile, supabaseAdmin } from "@/lib/supabase";
+
+export const maxDuration = 60;
 
 interface AutoIngestResult {
   provider: string;
@@ -25,17 +27,22 @@ export async function POST() {
   }
 
   // CRITICAL: Ensure profile exists before inserting files (FK constraint)
-  await ensureProfile(session.user.id, session.user.email, session.user.name);
+  try {
+    await ensureProfile(session.user.id, session.user.email, session.user.name);
+  } catch (err) {
+    return Response.json({ ok: false, error: (err as Error).message }, { status: 500 });
+  }
 
-  const targets = getAutoIngestTargets(session.provider);
+  // Every source connected to this workspace, plus the provider just used to sign in.
+  const { data: connected } = await supabaseAdmin()
+    .from("connectors")
+    .select("provider")
+    .eq("user_id", session.user.id)
+    .eq("is_on", true)
+    .not("access_token", "is", null);
+  const targets = [...new Set([...getAutoIngestTargets(session.provider), ...(connected || []).map((c) => c.provider as string)])];
   if (!targets.length) {
-    return Response.json(
-      {
-        ok: false,
-        error: `Auto-ingest is not available for "${session.provider || "unknown"}" sign-in.`,
-      },
-      { status: 400 }
-    );
+    return Response.json({ ok: false, error: "Connect a source first, on the Sources page." }, { status: 400 });
   }
 
   const results: AutoIngestResult[] = [];
@@ -60,8 +67,4 @@ export async function POST() {
 
   const ok = results.some((result) => typeof result.inserted === "number");
   return Response.json({ ok, provider: session.provider, results }, { status: ok ? 200 : 500 });
-}
-
-export async function GET() {
-  return POST();
 }

@@ -1,5 +1,6 @@
 import { auth } from "@/lib/auth";
 import { supabaseAdmin, hasSupabase, ensureProfile } from "@/lib/supabase";
+import { extractText } from "@/lib/extract";
 
 export async function GET(req: Request) {
   const session = await auth();
@@ -40,39 +41,6 @@ function detectKind(filename: string): string {
   return "DOC";
 }
 
-async function extractText(buffer: Buffer, filename: string): Promise<string> {
-  const ext = filename.split(".").pop()?.toLowerCase() || "";
-
-  // Plain text files
-  if (["txt", "md", "csv", "json", "xml", "text", "markdown", "js", "ts", "tsx", "jsx", "py", "html", "css", "sql"].includes(ext)) {
-    return buffer.toString("utf-8").slice(0, 50000);
-  }
-
-  // PDF — try pdf-parse if installed
-  if (ext === "pdf") {
-    try {
-      const { default: pdfParse } = await import("pdf-parse") as any;
-      const result = await pdfParse(buffer);
-      return (result.text || "").slice(0, 50000);
-    } catch {
-      return "";
-    }
-  }
-
-  // DOCX — try mammoth if installed
-  if (ext === "docx") {
-    try {
-      const mammoth = await import("mammoth") as any;
-      const result = await mammoth.extractRawText({ buffer });
-      return (result.value || "").slice(0, 50000);
-    } catch {
-      return "";
-    }
-  }
-
-  return "";
-}
-
 export async function POST(req: Request) {
   const session = await auth();
   if (!session?.user?.id) {
@@ -82,10 +50,10 @@ export async function POST(req: Request) {
     return Response.json({ error: "Supabase not configured" }, { status: 503 });
   }
 
-  // CRITICAL: Ensure profile exists before inserting files (FK constraint)
-  await ensureProfile(session.user.id, session.user.email, session.user.name);
-
   try {
+    // CRITICAL: Ensure profile exists before inserting files (FK constraint)
+    await ensureProfile(session.user.id, session.user.email, session.user.name);
+
     const formData = await req.formData();
     const file = formData.get("file") as File | null;
     if (!file) {
@@ -93,17 +61,24 @@ export async function POST(req: Request) {
     }
 
     const filename = file.name || "untitled";
-    const buffer = Buffer.from(await file.arrayBuffer());
-    const content = await extractText(buffer, filename);
+    // The path inside the picked folder identifies the file, so re-uploading replaces it.
+    const path = String(formData.get("path") || filename);
+    const content = await extractText(Buffer.from(await file.arrayBuffer()), filename);
     const kind = detectKind(filename);
 
     const sb = supabaseAdmin();
+    const { data: older } = await sb
+      .from("files")
+      .select("id")
+      .eq("user_id", session.user.id)
+      .eq("source", "desktop")
+      .eq("source_id", path);
     const { data, error } = await sb
       .from("files")
       .insert({
         user_id: session.user.id,
         source: "desktop",
-        source_id: filename,
+        source_id: path,
         title: filename,
         summary: content ? content.slice(0, 300) + (content.length > 300 ? "…" : "") : undefined,
         content: content || undefined,
@@ -116,6 +91,7 @@ export async function POST(req: Request) {
     if (error) {
       return Response.json({ error: error.message }, { status: 500 });
     }
+    if (older?.length) await sb.from("files").delete().in("id", older.map((f) => f.id));
 
     return Response.json({ ok: true, id: data?.id, title: filename, kind, chars: content.length });
   } catch (err) {

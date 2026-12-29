@@ -6,6 +6,10 @@ import Credentials from "next-auth/providers/credentials";
 import { supabaseAdmin, hasSupabase } from "@/lib/supabase";
 import { verifyMagicToken } from "@/lib/magic-link";
 import { emailUserId } from "@/lib/email-id";
+import { ensureProfile } from "@/lib/supabase";
+import { linkedSession } from "@/lib/link-session";
+import { saveToken } from "@/lib/connector-tokens";
+import { getAutoIngestTargets } from "@/lib/session-ingest";
 
 declare module "next-auth" {
   interface Session {
@@ -116,42 +120,35 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
   providers,
   session: { strategy: "jwt" },
   callbacks: {
-    async signIn({ user, account, profile }) {
-      if (!hasSupabase() || !account || !user.email) return true;
-      // Credentials/magic provider already upserted in authorize()
-      if (account.provider === "magic") return true;
-      try {
-        const id = `${account.provider}:${account.providerAccountId}`;
-        const sb = supabaseAdmin();
-        await sb.from("profiles").upsert(
-          {
-            id,
-            email: user.email,
-            name: user.name || profile?.name || null,
-            image: user.image || null,
-            provider: account.provider,
-          },
-          { onConflict: "id" }
-        );
-      } catch (err) {
-        console.error("[auth.signIn] supabase upsert failed", err);
-      }
-      return true;
-    },
     async jwt({ token, account, user }) {
+      if (user) {
+        token.email = user.email;
+      }
       if (account) {
         token.accessToken = account.access_token;
         token.refreshToken = account.refresh_token;
         token.provider = account.provider;
+        token.expiresAt = account.expires_at ?? undefined;
         if (account.provider === "magic" && user?.id) {
           token.uid = user.id as string;
         } else {
-          token.uid = `${account.provider}:${account.providerAccountId}`;
+          // "Connect" on the Sources page adds this provider to the workspace already open.
+          const previous = await linkedSession();
+          token.uid = (previous?.uid as string) ?? `${account.provider}:${account.providerAccountId}`;
+          if (previous) {
+            token.email = previous.email;
+            token.name = previous.name;
+            token.picture = previous.picture;
+          }
+          try {
+            await ensureProfile(token.uid as string, token.email, token.name);
+            for (const source of getAutoIngestTargets(account.provider)) {
+              if (account.access_token) await saveToken(token.uid as string, source, account.access_token, account.refresh_token);
+            }
+          } catch (err) {
+            console.error("[auth.jwt] could not save the connection", err);
+          }
         }
-        token.expiresAt = account.expires_at ?? undefined;
-      }
-      if (user) {
-        token.email = user.email;
       }
       return token;
     },

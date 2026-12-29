@@ -1,5 +1,3 @@
-import { auth } from "@/lib/auth";
-
 export function isTokenExpired(expiresAt: number | undefined, bufferSeconds = 300): boolean {
   if (!expiresAt) return false;
   const now = Math.floor(Date.now() / 1000);
@@ -36,20 +34,4 @@ export async function refreshGoogleToken(refreshToken: string): Promise<RefreshR
   } catch {
     return null;
   }
-}
-
-export async function getValidAccessToken(): Promise<string | null> {
-  const session = await auth();
-  if (!session?.accessToken) return null;
-
-  if (!isTokenExpired(session.expiresAt)) {
-    return session.accessToken;
-  }
-
-  if (!session.refreshToken || session.provider !== "google") {
-    return null;
-  }
-
-  const refreshed = await refreshGoogleToken(session.refreshToken);
-  return refreshed?.access_token || null;
 }

@@ -25,6 +25,8 @@ interface ConnectorStore {
   connectors: QConnector[];
   syncing: Record<string, boolean>;
   init: () => void;
+  /** Real counts and switches from the server, for signed-in users outside demo mode. */
+  loadStatus: () => Promise<void>;
   toggle: (c: QConnector) => void;
 }
 
@@ -34,9 +36,23 @@ export const useConnectorStore = create<ConnectorStore>((set, get) => ({
   init: () => {
     set({ connectors: loadFromLS() });
   },
+  loadStatus: async () => {
+    try {
+      const res = await fetch("/api/connectors/status");
+      if (!res.ok) return;
+      const { connectors } = (await res.json()) as { connectors: Record<string, { on: boolean; count: number }> };
+      set({ connectors: CONNECTORS.map((c) => ({ ...c, ...(connectors[c.id] ?? { on: false, count: 0 }) })) });
+    } catch {}
+  },
   toggle: (c: QConnector) => {
     const next = get().connectors.map((x) => (x.id === c.id ? { ...x, on: !x.on } : x));
     set({ connectors: next });
     persistToLS(next);
+    // The daily sync reads this switch, so save it on the server too.
+    fetch("/api/connectors/status", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider: c.id, on: !c.on }),
+    }).catch(() => {});
   },
 }));

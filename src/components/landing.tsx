@@ -151,7 +151,7 @@ export function Landing() {
           <span className="text-[var(--line-2)]">|</span>
           <span className="flex items-center gap-2"><span className="size-2 bg-[var(--teal)]" /> Local-first ingestion</span>
           <span className="text-[var(--line-2)]">|</span>
-          <span className="flex items-center gap-2"><span className="size-2 bg-[var(--ember)]" /> Real-time sync</span>
+          <span className="flex items-center gap-2"><span className="size-2 bg-[var(--ember)]" /> Daily sync</span>
           <span className="text-[var(--line-2)]">|</span>
           <span className="flex items-center gap-2"><span className="size-2 bg-white" /> Private by default</span>
         </div>
