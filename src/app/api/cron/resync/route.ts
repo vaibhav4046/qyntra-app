@@ -8,16 +8,13 @@ import { REMOVED_INGEST_PROVIDERS } from "@/lib/session-ingest";
  * re-runs ingest per user/provider.
  *
  * Auth: Vercel cron adds Authorization: Bearer <CRON_SECRET>. We check it.
- * Disable in dev or set CRON_SECRET in Vercel.
+ * Without CRON_SECRET the route refuses every request.
  */
 export async function GET(req: Request) {
   // Auth gate
   const secret = process.env.CRON_SECRET;
-  if (secret) {
-    const auth = req.headers.get("authorization");
-    if (auth !== `Bearer ${secret}`) {
-      return Response.json({ error: "Unauthorized" }, { status: 401 });
-    }
+  if (!secret || req.headers.get("authorization") !== `Bearer ${secret}`) {
+    return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   if (!hasSupabase()) {
