@@ -8,8 +8,9 @@ import { SplitText } from "@/components/split-text";
 import { Logo } from "@/components/logo";
 import { ArrowRight, Shield, Lock, Zap, ArrowLeft } from "lucide-react";
 import { useState } from "react";
+import { startOAuth } from "@/lib/start-oauth";
 
-export function SignInClient() {
+export function SignInClient({ oauth, emailEnabled }: { oauth: { id: string; name: string }[]; emailEnabled: boolean }) {
   const params = useSearchParams();
   const mode = params.get("mode") === "signup" ? "signup" : "signin";
   const callbackUrl = params.get("callbackUrl") || "/onboarding";
@@ -100,10 +101,24 @@ export function SignInClient() {
                 {mode === "signup" ? "Get started" : "Welcome back"}
               </h2>
               <p className="pixel text-[13px] text-[var(--text-2)] mb-6">
-                Passwordless sign-in via magic link. Enter your email and we send you an instant sign-in link.
+                {emailEnabled
+                  ? "No passwords. Use an account below, or we email you a sign-in link."
+                  : "No passwords. Sign in with an account you already have."}
               </p>
 
-              <EmailSignupForm mode={mode} />
+              <div className="space-y-2 mb-4">
+                {oauth.map((p) => (
+                  <button
+                    key={p.id}
+                    onClick={() => startOAuth(p.id, callbackUrl)}
+                    className="w-full px-4 py-2.5 rounded border border-[var(--line-2)] pixel text-[13px] hover:bg-[var(--bg-2)] hover:border-[var(--ember)] transition flex items-center justify-center gap-2"
+                  >
+                    Continue with {p.name} <ArrowRight size={13} />
+                  </button>
+                ))}
+              </div>
+
+              {emailEnabled && <EmailSignupForm mode={mode} />}
               <div className="mt-6 pt-6 border-t border-[var(--line)] flex flex-col gap-2">
                 <Link
                   href="/demo"
