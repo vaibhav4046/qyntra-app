@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { ConnIcon } from "./conn-icon";
 import { useConnectorStore } from "@/lib/connector-store";
+import { useProfileStore } from "@/lib/profile-store";
 import type { QConnector } from "@/lib/data";
 import { Home, MessageSquare, BookOpen, FileText, Plug, Search, Boxes, Menu, X } from "lucide-react";
 import { Logo } from "./logo";
@@ -27,12 +28,16 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const { data: session } = useSession();
-  const { connectors, init } = useConnectorStore();
+  const { connectors, init, loadStatus } = useConnectorStore();
+  const { demoMode } = useProfileStore();
   const [searchQuery, setSearchQuery] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
 
-  useEffect(() => { init(); }, [init]);
+  useEffect(() => {
+    init();
+    if (session?.user && !demoMode) loadStatus();
+  }, [init, loadStatus, session?.user, demoMode]);
   useEffect(() => { setDrawerOpen(false); }, [pathname]);
 
   const handleSearch = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {

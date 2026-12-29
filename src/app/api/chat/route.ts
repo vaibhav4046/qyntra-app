@@ -1,6 +1,7 @@
 import { NODES } from "@/lib/data";
 import { auth } from "@/lib/auth";
 import { supabaseAdmin, hasSupabase } from "@/lib/supabase";
+import { rankFiles } from "@/lib/retrieve";
 
 interface UserFile {
   kind: string;
@@ -17,17 +18,8 @@ function estimateTokens(text: string): number {
   return Math.ceil(text.length / 4);
 }
 
-/** Truncate content to fit within a token budget, keeping the most important parts. */
-function truncateContent(content: string | undefined | null, maxTokens: number): string {
-  if (!content) return "";
-  const estimated = estimateTokens(content);
-  if (estimated <= maxTokens) return content;
-  // Keep first portion (usually has the most important info)
-  const maxChars = maxTokens * 4;
-  return content.slice(0, maxChars) + "\n[…truncated]";
-}
-
-async function loadUserCorpus(userId: string, limit = 60): Promise<{ files: UserFile[]; totalContentChars: number }> {
+/** Newest files first; the question decides which of them go to the model. */
+async function loadUserCorpus(userId: string, limit = 400): Promise<{ files: UserFile[]; totalContentChars: number }> {
   if (!hasSupabase() || !userId) return { files: [], totalContentChars: 0 };
   try {
     const sb = supabaseAdmin();
@@ -63,21 +55,11 @@ Rules:
     return { prompt, corpusTokens: estimateTokens(prompt) };
   }
 
-  // Build corpus with rich content. Prioritize: title + summary + truncated content.
-  // Budget: keep total corpus under ~6000 tokens so we leave room for the conversation.
-  const perFileContentBudget = 200; // tokens per file for content
-  let corpusLines: string[] = [];
-  let contentCharsUsed = 0;
-
-  for (const [i, f] of userFiles.entries()) {
-    const truncated = truncateContent(f.content, perFileContentBudget);
-    contentCharsUsed += truncated.length;
-    const line = `[${i + 1}] [${f.kind}] ${f.title}${f.summary ? " — " + f.summary : ""}${truncated ? "\nContent: " + truncated : ""}${f.source ? " (from " + f.source + ")" : ""}`;
-    corpusLines.push(line);
-  }
-
-  const corpus = corpusLines.join("\n\n");
-  const prompt = `${base}\n\nMODE: LIVE — answers grounded on the user's real synced files only.\n\nCORPUS (${userFiles.length} files):\n${corpus}`;
+  const corpusLines = userFiles.map(
+    (f: UserFile & { excerpt?: string }, i) =>
+      `[${i + 1}] [${f.kind}] ${f.title}${f.summary ? " — " + f.summary.slice(0, 200) : ""}${f.excerpt ? "\nContent: " + f.excerpt : ""}${f.source ? " (from " + f.source + ")" : ""}`
+  );
+  const prompt = `${base}\n\nMODE: LIVE — answers grounded on the user's real synced files only.\n\nCORPUS (the ${userFiles.length} files most relevant to the question):\n${corpusLines.join("\n\n")}`;
   return { prompt, corpusTokens: estimateTokens(prompt) };
 }
 
@@ -113,16 +95,17 @@ export async function POST(req: Request) {
   // Load user corpus from Supabase if not demo
   const userId = (session.user as { id?: string }).id;
   const { files: userFiles, totalContentChars } = !demoMode && userId ? await loadUserCorpus(userId) : { files: [], totalContentChars: 0 };
-  const { prompt: systemPrompt, corpusTokens } = buildSystemPrompt(userFiles, demoMode);
+  const { prompt: systemPrompt, corpusTokens } = buildSystemPrompt(
+    // 12 passages of 1,200 characters keep the request within the model's per-minute limit.
+    rankFiles(userFiles, sanitized.filter((m: { role: string }) => m.role === "user").slice(-2).map((m: { content: string }) => m.content).join(" ")),
+    demoMode
+  );
 
   const conversationText = sanitized.map((m: { content: string }) => m.content).join(" ");
   const conversationTokens = estimateTokens(conversationText);
-  const systemTokens = corpusTokens + estimateTokens(systemPrompt);
-  const totalInputTokens = systemTokens + conversationTokens;
-
-  // Cap max_tokens dynamically based on context size
-  const maxTokens = Math.min(2048, 8192 - totalInputTokens);
-  if (maxTokens < 256) {
+  const totalInputTokens = corpusTokens + conversationTokens;
+  const maxTokens = 2048;
+  if (totalInputTokens > 24_000) {
     return Response.json(
       { error: "Context window full. Try a shorter question or clear the conversation." },
       { status: 413 }
@@ -130,11 +113,12 @@ export async function POST(req: Request) {
   }
 
   const payload = {
-    model: provider === "nvidia" ? "meta/llama-3.1-70b-instruct" : "llama-3.3-70b-versatile",
+    model: provider === "nvidia" ? "meta/llama-3.1-70b-instruct" : "openai/gpt-oss-120b",
     messages: [{ role: "system", content: systemPrompt }, ...sanitized],
     temperature: 0.4,
     max_tokens: maxTokens,
     stream: true,
+    ...(provider === "nvidia" ? {} : { reasoning_effort: "low" }),
   };
 
   const apiKey = provider === "nvidia" ? process.env.NVIDIA_API_KEY : process.env.GROQ_API_KEY;
@@ -171,12 +155,15 @@ export async function POST(req: Request) {
       async start(controller) {
         try {
           const reader = res.body!.getReader();
+          let pending = "";
           while (true) {
             const { done, value } = await reader.read();
             if (done) break;
 
             const chunk = decoder.decode(value, { stream: true });
-            const lines = chunk.split("\n").filter(l => l.trim().startsWith("data: "));
+            const parts = (pending + chunk).split("\n");
+            pending = parts.pop() ?? "";
+            const lines = parts.filter(l => l.trim().startsWith("data: "));
 
             for (const line of lines) {
               const dataStr = line.replace("data: ", "").trim();

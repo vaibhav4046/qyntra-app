@@ -22,17 +22,20 @@ interface SyncState {
 export default function SourcesPage() {
   const { data: session } = useSession();
   const { demoMode } = useProfileStore();
-  const { connectors: conns, syncing, init, toggle } = useConnectorStore();
+  const { connectors: conns, syncing, init, loadStatus, toggle } = useConnectorStore();
   const [syncs, setSyncs] = useState<Record<string, SyncState>>({});
 
   useEffect(() => {
     init();
-  }, [init]);
+    if (session?.user && !demoMode) loadStatus();
+  }, [init, loadStatus, session?.user, demoMode]);
 
   function connectReal(c: QConnector) {
+    // Drive and Gmail are both served by the Google sign-in.
     const providerId = c.provider;
     if (!providerId || providerId === "local") return;
-    startOAuth(providerId, "/sources");
+    // Connecting from here adds the source to this workspace.
+    startOAuth(providerId, "/sources", true);
   }
 
   async function syncNow(c: QConnector) {
@@ -49,15 +52,17 @@ export default function SourcesPage() {
         [c.id]: {
           loading: false,
           count: json.inserted,
-          message: `Synced ${json.inserted} items`,
+          message: json.message || `Synced ${json.inserted} items`,
         },
       }));
+      loadStatus();
     } catch (err) {
       setSyncs((s) => ({ ...s, [c.id]: { loading: false, error: (err as Error).message } }));
     }
   }
 
   function markDesktopIngested(count: number) {
+    loadStatus();
     setSyncs((s) => ({
       ...s,
       desktop: {
@@ -193,19 +198,15 @@ export default function SourcesPage() {
                 </div>
               )}
 
-              <div className="grid grid-cols-3 gap-4 pt-4 border-t border-[var(--line)]">
+              <div className="grid grid-cols-2 gap-4 pt-4 border-t border-[var(--line)]">
                 <div>
                   <div className="mono cap text-[9px] text-[var(--muted)]">ITEMS</div>
                   <div className="text-[20px] font-semibold">{c.count.toLocaleString()}</div>
                 </div>
                 <div>
-                  <div className="mono cap text-[9px] text-[var(--muted)]">CLAIMS</div>
-                  <div className="text-[20px] font-semibold">{Math.floor(c.count * 0.18)}</div>
-                </div>
-                <div>
                   <div className="mono cap text-[9px] text-[var(--muted)]">FREQUENCY</div>
                   <div className={`mono cap text-[12px] mt-1 ${c.on ? "text-[var(--good)]" : "text-[var(--muted)]"}`}>
-                    {c.on ? "EVERY 5M" : "PAUSED"}
+                    {c.provider === "local" ? "ON UPLOAD" : c.on ? "DAILY" : "PAUSED"}
                   </div>
                 </div>
               </div>

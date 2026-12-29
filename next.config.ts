@@ -1,6 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // pdf-parse loads its parser with a computed require, so it must not be bundled.
+  serverExternalPackages: ["pdf-parse"],
   async redirects() {
     return [
       { source: "/dashboard", destination: "/home", permanent: false },

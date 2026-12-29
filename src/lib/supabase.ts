@@ -45,18 +45,15 @@ export function hasSupabase(): boolean {
  */
 export async function ensureProfile(userId: string, email?: string | null, name?: string | null) {
   if (!hasSupabase() || !userId) return;
-  try {
-    const sb = supabaseAdmin();
-    const { data } = await sb.from("profiles").select("id").eq("id", userId).maybeSingle();
-    if (!data) {
-      await sb.from("profiles").insert({
-        id: userId,
-        email: email || null,
-        name: name || null,
-        provider: userId.split(":")[0] || "unknown",
-      });
-    }
-  } catch {
-    // Non-fatal: FK might already exist or table missing
-  }
+  const sb = supabaseAdmin();
+  const { data, error } = await sb.from("profiles").select("id").eq("id", userId).maybeSingle();
+  if (error) throw new Error(`Profile lookup failed: ${error.message}`);
+  if (data) return;
+
+  const row = { id: userId, email: email || null, name: name || null, provider: userId.split(":")[0] || "unknown" };
+  let { error: failed } = await sb.from("profiles").insert(row);
+  // The address belongs to another sign-in method. Keep the accounts separate and save this one without it.
+  if (failed?.code === "23505" && row.email) ({ error: failed } = await sb.from("profiles").insert({ ...row, email: null }));
+  // 23505 now means another request created this id first.
+  if (failed && failed.code !== "23505") throw new Error(`Could not create the profile: ${failed.message}`);
 }

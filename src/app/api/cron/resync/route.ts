@@ -1,6 +1,9 @@
 import { supabaseAdmin, hasSupabase } from "@/lib/supabase";
 import { runIngest } from "@/lib/ingest";
 import { REMOVED_INGEST_PROVIDERS } from "@/lib/session-ingest";
+import { storedToken } from "@/lib/connector-tokens";
+
+export const maxDuration = 60;
 
 /**
  * Periodic re-sync cron.
@@ -40,7 +43,9 @@ export async function GET(req: Request) {
     if (!row.access_token) continue;
     if (REMOVED_INGEST_PROVIDERS.has(row.provider)) continue;
     try {
-      const r = await runIngest(row.provider, row.access_token, row.user_id);
+      // Renews expired Google tokens from the stored refresh token.
+      const token = (await storedToken(row.user_id, row.provider)) ?? row.access_token;
+      const r = await runIngest(row.provider, token, row.user_id);
       results.push({ user_id: row.user_id, provider: row.provider, inserted: r.inserted });
     } catch (err) {
       results.push({ user_id: row.user_id, provider: row.provider, error: (err as Error).message });
